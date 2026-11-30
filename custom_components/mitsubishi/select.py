@@ -32,7 +32,10 @@ async def async_setup_entry(
     """Set up Mitsubishi select entities."""
     coordinator = hass.data[DOMAIN][config_entry.entry_id]
 
-    entities: list[SelectEntity] = [MitsubishiPowerSavingSelect(coordinator, config_entry)]
+    entities: list[SelectEntity] = [
+        MitsubishiPowerSavingSelect(coordinator, config_entry),
+        MitsubishiNightModeSelect(coordinator, config_entry),
+    ]
 
     # Only add Temperature Source selector if experimental features are enabled
     if config_entry.options.get(CONF_EXPERIMENTAL_FEATURES, False):
@@ -73,6 +76,56 @@ class MitsubishiPowerSavingSelect(MitsubishiEntity, SelectEntity):
         await self._execute_command_with_refresh(
             f"set power saving mode to {option}",
             self.coordinator.controller.set_power_saving,
+            enabled,
+        )
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return entity specific state attributes."""
+        return {"source": "Mitsubishi AC"}
+
+
+class MitsubishiNightModeSelect(MitsubishiEntity, SelectEntity):
+    """Night mode select for Mitsubishi AC.
+
+    Night mode is the remote control's "sleep" setting: on supported units it
+    makes the outdoor unit quieter and dims the indoor unit's LEDs.
+    """
+
+    _attr_name = "Night Mode"
+    _attr_icon = "mdi:weather-night"
+    _attr_options = ["Disabled", "Enabled"]
+
+    def __init__(
+        self,
+        coordinator: MitsubishiDataUpdateCoordinator,
+        config_entry: ConfigEntry,
+    ) -> None:
+        """Initialize the night mode select."""
+        super().__init__(coordinator, config_entry, "night_mode_select")
+
+    @property
+    def available(self) -> bool:
+        """Return if the adapter reported the night mode setting."""
+        return super().available and self.coordinator.data.hvac_options is not None
+
+    @property
+    def current_option(self) -> str | None:
+        """Return the current night mode."""
+        if (v := self._optimistic_value("current_option")) is not _NO_OPTIMISTIC:
+            return v
+        try:
+            return "Enabled" if self.coordinator.data.hvac_options.night_mode else "Disabled"
+        except AttributeError:
+            return None
+
+    async def async_select_option(self, option: str) -> None:
+        """Set the night mode."""
+        enabled = option == "Enabled"
+        self._set_optimistic(current_option=option)
+        await self._execute_command_with_refresh(
+            f"set night mode to {option}",
+            self.coordinator.controller.set_night_mode,
             enabled,
         )
 

@@ -1,8 +1,10 @@
 """Tests for the select platform."""
 
+import dataclasses
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from pymitsubishi import HvacOptionStates, MitsubishiController, ParsedDeviceState
 
 from custom_components.mitsubishi.const import (
     CONF_EXPERIMENTAL_FEATURES,
@@ -10,6 +12,7 @@ from custom_components.mitsubishi.const import (
     DOMAIN,
 )
 from custom_components.mitsubishi.select import (
+    MitsubishiNightModeSelect,
     MitsubishiPowerSavingSelect,
     MitsubishiTemperatureSourceSelect,
     async_setup_entry,
@@ -24,8 +27,9 @@ async def test_async_setup_entry(hass, mock_coordinator, mock_config_entry):
     await async_setup_entry(hass, mock_config_entry, async_add_entities)
     async_add_entities.assert_called_once()
     entities = async_add_entities.call_args[0][0]
-    assert len(entities) == 1
+    assert len(entities) == 2
     assert isinstance(entities[0], MitsubishiPowerSavingSelect)
+    assert isinstance(entities[1], MitsubishiNightModeSelect)
 
 
 @pytest.mark.asyncio
@@ -106,6 +110,109 @@ async def test_power_saving_select_extra_state_attributes(
     assert attributes == {"source": "Mitsubishi AC"}
 
 
+@pytest.mark.asyncio
+async def test_night_mode_select_init(hass, mock_coordinator, mock_config_entry):
+    """Test night mode select entity initialization."""
+    select = MitsubishiNightModeSelect(mock_coordinator, mock_config_entry)
+
+    assert select._attr_name == "Night Mode"
+    assert select._attr_icon == "mdi:weather-night"
+    assert select._attr_options == ["Disabled", "Enabled"]
+    assert select.unique_id.endswith("_night_mode_select")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("night_mode", "option"), [(True, "Enabled"), (False, "Disabled")])
+async def test_night_mode_select_current_option(
+    hass, mock_coordinator, mock_config_entry, night_mode, option
+):
+    """The select follows the night mode the adapter reports."""
+    mock_coordinator.data.hvac_options = HvacOptionStates(night_mode=night_mode)
+    select = MitsubishiNightModeSelect(mock_coordinator, mock_config_entry)
+
+    assert select.current_option == option
+
+
+@pytest.mark.asyncio
+async def test_night_mode_select_current_option_without_data(
+    hass, mock_coordinator, mock_config_entry
+):
+    """Without night mode data there is no current option."""
+    select = MitsubishiNightModeSelect(mock_coordinator, mock_config_entry)
+
+    mock_coordinator.data.hvac_options = None
+    assert select.current_option is None
+
+    mock_coordinator.data = None
+    assert select.current_option is None
+
+
+@pytest.mark.asyncio
+async def test_night_mode_select_unavailable_until_reported(
+    hass, mock_coordinator, mock_config_entry
+):
+    """Adapters that don't report the HVAC options leave the select unavailable."""
+    select = MitsubishiNightModeSelect(mock_coordinator, mock_config_entry)
+
+    mock_coordinator.data.hvac_options = None
+    assert select.available is False
+
+    mock_coordinator.data.hvac_options = HvacOptionStates()
+    assert select.available is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("option", "enabled"), [("Enabled", True), ("Disabled", False)])
+async def test_night_mode_select_option(hass, mock_coordinator, mock_config_entry, option, enabled):
+    """Selecting an option sends the matching night mode command."""
+    select = MitsubishiNightModeSelect(mock_coordinator, mock_config_entry)
+
+    with patch.object(select, "_execute_command_with_refresh", AsyncMock()) as execute:
+        await select.async_select_option(option)
+
+    execute.assert_called_once_with(
+        f"set night mode to {option}",
+        mock_coordinator.controller.set_night_mode,
+        enabled,
+    )
+
+
+@pytest.mark.asyncio
+async def test_night_mode_select_optimistic(
+    hass, mock_coordinator, mock_config_entry_optimistic, create_entity_with_setup
+):
+    """With optimistic updates, the requested option shows before the device confirms it."""
+    mock_coordinator.data.hvac_options = HvacOptionStates(night_mode=False)
+    select = create_entity_with_setup(
+        MitsubishiNightModeSelect, mock_coordinator, mock_config_entry_optimistic, hass=hass
+    )
+
+    with patch.object(select, "_execute_command_with_refresh", AsyncMock()):
+        await select.async_select_option("Enabled")
+
+    assert select.current_option == "Enabled"
+
+    # The device confirms the change -> the optimistic value is dropped.
+    mock_coordinator.data.hvac_options = HvacOptionStates(night_mode=True)
+    select._handle_coordinator_update()
+    assert "current_option" not in select._optimistic
+    assert select.current_option == "Enabled"
+
+
+@pytest.mark.asyncio
+async def test_night_mode_select_extra_state_attributes(hass, mock_coordinator, mock_config_entry):
+    """Test night mode select extra state attributes."""
+    select = MitsubishiNightModeSelect(mock_coordinator, mock_config_entry)
+
+    assert select.extra_state_attributes == {"source": "Mitsubishi AC"}
+
+
+def test_library_exposes_night_mode():
+    """The select reads hvac_options and calls set_night_mode, so the pinned library must have them."""
+    assert "hvac_options" in {f.name for f in dataclasses.fields(ParsedDeviceState)}
+    assert callable(getattr(MitsubishiController, "set_night_mode", None))
+
+
 @pytest.fixture
 def mock_config_entry_experimental():
     """Create a mock config entry with experimental features enabled."""
@@ -141,9 +248,10 @@ async def test_async_setup_entry_with_experimental(
     await async_setup_entry(hass, mock_config_entry_experimental, async_add_entities)
     async_add_entities.assert_called_once()
     entities = async_add_entities.call_args[0][0]
-    assert len(entities) == 2
+    assert len(entities) == 3
     assert isinstance(entities[0], MitsubishiPowerSavingSelect)
-    assert isinstance(entities[1], MitsubishiTemperatureSourceSelect)
+    assert isinstance(entities[1], MitsubishiNightModeSelect)
+    assert isinstance(entities[2], MitsubishiTemperatureSourceSelect)
 
 
 @pytest.mark.asyncio

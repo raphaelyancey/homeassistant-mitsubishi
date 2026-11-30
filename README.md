@@ -95,6 +95,9 @@ The integration will automatically discover your device and create the appropria
 - **Fan Speed**: Auto, 1-3, Full
 - **Vane Direction**: Vertical and horizontal vane control
 
+### Selects
+- **Night Mode**: The remote control's night (sleep) mode: a quieter outdoor unit and dimmed LEDs, on units that support it
+
 ### Sensors
 - **Room Temperature**: Current room temperature
 - **Outdoor Temperature**: Outside temperature (if available)
